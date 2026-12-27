@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Try-on: Dropbox test</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#1b1b1f;font:17px/1.45 -apple-system,system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding:28px 20px;display:flex;flex-direction:column;gap:18px}
+h1{margin:0;font-size:28px;line-height:1.15}
+p{margin:0}
+img{width:100%;max-height:50vh;object-fit:contain;background:#f1f1f4;border-radius:12px}
+button{min-height:56px;border:0;border-radius:12px;background:#1f4fd8;color:#fff;font:600 19px -apple-system,system-ui,sans-serif}
+button:disabled{opacity:.5}
+#status{padding:14px 16px;border-radius:12px;background:#f1f1f4}
+</style>
+</head>
+<body>
+<main>
+<h1>Dropbox test</h1>
+<p>Tap Share, choose Dropbox, pick your folder and save.</p>
+<img id="pic" alt="Sample picture for the test">
+<button id="share" type="button" disabled>Share</button>
+<p id="status" role="status">Preparing the sample picture…</p>
+</main>
+<script>
+const pic = document.getElementById('pic');
+const btn = document.getElementById('share');
+const statusBox = document.getElementById('status');
+const say = text => { statusBox.textContent = text; };
+let file = null;
+
+// Draw a sample picture about the size of a real result.
+const c = document.createElement('canvas');
+c.width = 1024; c.height = 1536;
+const g = c.getContext('2d');
+g.fillStyle = '#dfe5f7'; g.fillRect(0, 0, 1024, 1536);
+g.fillStyle = '#24356e'; g.fillRect(312, 420, 400, 460);
+g.fillStyle = '#a9b4d6'; g.fillRect(332, 880, 160, 420); g.fillRect(532, 880, 160, 420);
+g.fillStyle = '#ffffff'; g.beginPath(); g.arc(512, 290, 110, 0, Math.PI * 2); g.fill();
+g.fillStyle = '#1b1b1f'; g.font = '600 56px sans-serif'; g.textAlign = 'center';
+g.fillText('Sample picture', 512, 1410);
+g.font = '40px sans-serif';
+g.fillText(new Date().toLocaleString(), 512, 1474);
+
+function fileName() {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return `tryon-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.jpg`;
+}
+
+// The file is made before the tap, because iPhones only open the menu straight after one.
+c.toBlob(blob => {
+  if (!blob) { say('The sample picture could not be made. Reload the page and try again.'); return; }
+  file = new File([blob], fileName(), { type: 'image/jpeg' });
+  pic.src = URL.createObjectURL(blob);
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    btn.disabled = false;
+    say('Ready.');
+  } else {
+    say('This browser cannot share pictures. Open this page in Safari on your iPhone.');
+  }
+}, 'image/jpeg', 0.95);
+
+btn.addEventListener('click', async () => {
+  try {
+    await navigator.share({ files: [file] });
+    say('The share menu finished. Now check that the picture is in your Dropbox folder.');
+  } catch (e) {
+    say(e.name === 'AbortError' ? 'Share menu closed. Nothing may have been saved.' : 'Sharing failed: ' + e.name + '. Please tell Claude this message.');
+  }
+});
+</script>
+</body>
+</html>
