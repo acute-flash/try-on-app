@@ -114,6 +114,7 @@ async function ask(parts, ratio) {
     const said = data?.error?.message || '', extra = said ? `\n\nGoogle said: ${said.slice(0, 300)}` : '';
     if (res.status === 401 || /api.?key.*(not valid|invalid|expired|not found)|API_KEY_INVALID/i.test(JSON.stringify(data?.error || '')))
       throw new Problem('Google didn\'t accept this key. Please paste it again.', true);
+    if (res.status === 402) throw new Problem('Your Google credit has run out. Add more in Google AI Studio, under Billing.' + extra);
     if (res.status === 403) throw new Problem('Google refused this key. Check that it is allowed to use the Gemini API.' + extra);
     if (res.status === 429) throw new Problem('Google says you\'ve reached a limit. Billing may not be switched on, your credit or spending limit may be used up, or you may need to wait a minute.' + extra);
     if (res.status >= 500) throw new Problem('Google is busy right now. Please try again in a minute.' + extra);
