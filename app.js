@@ -294,7 +294,11 @@ $('update').onclick = async () => {
     text(`${EDIT_RULES}\n\n${STANDARDS}\n\nMy request: ${want}`)];
   if (await run(parts, want, at, 'resultMsg')) { $('tweak').value = ''; drawResult(); window.scrollTo(0, 0); }
 };
-$('tweak').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('update').click(); } };
+// Return must not send while a Chinese word is still being chosen. Safari ends the word just before
+// it reports the key, so it is recognised by key code 229 or by the word having only just ended.
+let wordEnded = -1000;
+$('tweak').addEventListener('compositionend', e => { wordEnded = e.timeStamp; });
+$('tweak').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && e.timeStamp - wordEnded > 100) { e.preventDefault(); $('update').click(); } };
 $('back').onclick = () => { if (at > 0) { at--; say('resultMsg', ''); drawResult(); } };
 
 $('share').onclick = async () => {
