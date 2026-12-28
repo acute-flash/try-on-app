@@ -241,11 +241,14 @@ async function paste(kind) {
   got?.blob ? await usePhoto(got.blob, kind) : offerHold(kind, got?.seen);
 }
 async function usePhoto(f, kind) {
+  forget();
+  const started = session;
   say('tryMsg', '');
   $('holdBox').hidden = true;
   try {
     const j = await toJpeg(f, kind === 'me' ? 2048 : 1536, 0.92);
     const p = { b64: await toB64(j.blob), mime: 'image/jpeg', url: URL.createObjectURL(j.blob), ratio: nearestRatio(j.w, j.h) };
+    if (started !== session) return URL.revokeObjectURL(p.url); // cleared while the photo was loading
     if (kind === 'me') { if (me) URL.revokeObjectURL(me.url); me = p; }
     else { if (clothes) URL.revokeObjectURL(clothes.url); clothes = p; }
     drawPhotos();
@@ -351,15 +354,56 @@ $('enlarge').onclick = () => {
 $('closeViewer').onclick = () => $('viewer').close();
 window.addEventListener('resize', () => { if ($('viewer').open) place(); });
 
+// ---------- Clear all, with a short chance to undo ----------
+let session = 0, bin = null; // bin holds what was just cleared
+function forget() { // the cleared things can no longer come back
+  if (!bin) return;
+  clearTimeout(bin.timer);
+  for (const p of [bin.me, bin.clothes, ...bin.versions]) if (p) URL.revokeObjectURL(p.url);
+  bin = null;
+  $('undoBar').hidden = true;
+}
+function calmStartOver() { clearTimeout(sure); sure = null; $('startOver').textContent = 'Start over'; }
+function clearAll() {
+  if (busy) return;
+  const old = { me, clothes, versions, at, made, say: $('say').value, tweak: $('tweak').value, screen: $('result').hidden ? 'tryon' : 'result' };
+  session++;
+  calmStartOver();
+  me = clothes = null; versions = []; at = -1; made = 0;
+  $('say').value = $('tweak').value = '';
+  say('tryMsg', ''); say('resultMsg', '');
+  $('holdBox').hidden = true;
+  $('resultPic').removeAttribute('src'); $('bigPic').removeAttribute('src');
+  drawPhotos();
+  show('tryon');
+  if (!old.me && !old.clothes && !old.versions.length && !old.say.trim()) return; // nothing to bring back
+  forget();
+  bin = old;
+  bin.timer = setTimeout(forget, 6000);
+  $('undoBar').hidden = false;
+}
+document.querySelectorAll('.clear').forEach(b => { b.onclick = clearAll; });
+$('say').oninput = forget;
+$('undo').onclick = () => {
+  if (!bin) return;
+  const old = bin;
+  clearTimeout(old.timer); bin = null; $('undoBar').hidden = true;
+  ({ me, clothes, versions, at, made } = old);
+  $('say').value = old.say; $('tweak').value = old.tweak;
+  drawPhotos();
+  if (versions.length) drawResult();
+  show(old.screen);
+};
+
 // Two taps, because starting over throws the images away.
 $('startOver').onclick = () => {
   const b = $('startOver');
   if (!sure) {
-    b.textContent = 'Tap again to discard';
+    b.textContent = 'Discard?';
     sure = setTimeout(() => { sure = null; b.textContent = 'Start over'; }, 4000);
     return;
   }
-  clearTimeout(sure); sure = null; b.textContent = 'Start over';
+  calmStartOver();
   versions.forEach(v => URL.revokeObjectURL(v.url));
   versions = []; at = -1; made = 0;
   say('resultMsg', ''); show('tryon');

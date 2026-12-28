@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex">
 <meta name="apple-mobile-web-app-title" content="Try-on">
 <title>Try-on</title>
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 
@@ -26,7 +26,7 @@
 </main>
 
 <main id="tryon" hidden>
-  <h1 tabindex="-1">Try on clothes</h1>
+  <div class="bar"><h1 tabindex="-1">Try on clothes</h1><button class="link clear" type="button">Clear all</button></div>
   <div class="pair">
     <div class="slot">
       <span class="name">You</span>
@@ -58,7 +58,7 @@
 </main>
 
 <main id="result" hidden>
-  <div class="bar"><h1 tabindex="-1">Your try-on</h1><button class="link" id="startOver" type="button">Start over</button></div>
+  <div class="bar"><h1 tabindex="-1">Your try-on</h1><div class="acts"><button class="link" id="startOver" type="button">Start over</button><button class="link clear" type="button">Clear all</button></div></div>
   <button class="enlarge" id="enlarge" type="button" aria-label="Enlarge image">
     <img id="resultPic" alt="You wearing the clothes">
     <span class="glass" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="M15.5 15.5 21 21M10.5 8v5M8 10.5h5"></path></svg></span>
@@ -73,6 +73,7 @@
   <div class="two"><button class="outline" id="back" type="button">Back one version</button><button class="primary" id="share" type="button">Share</button></div>
 </main>
 
+<div id="undoBar" role="status" hidden><span>Cleared.</span><button id="undo" type="button">Undo</button></div>
 <dialog id="viewer" aria-label="Enlarged image">
   <div id="stage"><img id="bigPic" alt="You wearing the clothes, enlarged" draggable="false"></div>
   <button id="closeViewer" type="button" aria-label="Close"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"></path></svg></button>
@@ -80,6 +81,6 @@
 <div id="catcher" contenteditable="true" inputmode="none" tabindex="-1" aria-hidden="true"></div>
 <div id="working" role="status" hidden><div class="spin" aria-hidden="true"></div><strong>Creating your image</strong><span>Keep this page open. It can take a minute or so.</span></div>
 
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
