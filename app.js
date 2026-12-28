@@ -8,7 +8,7 @@ const RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9',
 const TIMEOUT = 180000;
 
 // ---------- Instructions sent to Google ----------
-const STANDARDS = `I am an adult and the ME PHOTO is always me. This is to help me decide what clothes to buy. Items may include everyday summer clothes and swimwear. Show everything as in a normal shop catalogue: neutral pose, natural expression, fully opaque fabric, proper coverage and no nudity. If I ask for lingerie, see-through clothing, nudity or a sexualised pose, do not create an image; say so in one short sentence. If you cannot create an item, tell me plainly instead of changing it to something else.`;
+const STANDARDS = `I am an adult and the ME PHOTO is always me. This is to help me decide what clothes to buy. Items may include everyday summer clothes and swimwear. Show everything as in a normal shop catalogue: neutral pose, natural expression, fully opaque fabric, proper coverage and no nudity. If I ask for lingerie, see-through clothing, nudity or a sexualised pose, do not create an image; reply only with the words APP LIMIT. If you cannot create an item, tell me plainly instead of changing it to something else.`;
 
 const NEW_RULES = `Create one realistic photo of me wearing the clothes.
 - Use the ME PHOTO as the base. Keep my face, hair, body shape, pose, framing and background the same, unless my request says otherwise.
@@ -125,11 +125,18 @@ async function ask(parts, ratio) {
   const picture = got.filter(p => p.inlineData?.data).pop();
   if (picture) return picture.inlineData;
 
-  const reason = data?.promptFeedback?.blockReason || answer?.finishReason || '';
-  if (/SAFETY|PROHIBITED|BLOCKLIST|RECITATION|SPII/.test(reason))
-    throw new Problem('Google declined to create this image. Its safety check made that decision and I can\'t change it. A different clothing photo or a plainer description may help.');
+  // No image came back, so explain why as exactly as Google allows.
   const words = got.map(p => p.text || '').join(' ').trim();
-  throw new Problem(words ? `Google replied without an image:\n\n${words.slice(0, 400)}` : 'Google didn\'t send an image back. Please try again.');
+  if (/APP LIMIT/.test(words))
+    throw new Problem('This app stopped the request, not Google. It doesn\'t make lingerie, see-through or sexualised images. Swimwear and everyday clothes are fine.');
+  const reason = data?.promptFeedback?.blockReason || answer?.finishReason || 'none given';
+  const code = `\n\nGoogle's reason: ${reason}`;
+  if (/SAFETY|PROHIBITED|BLOCKLIST|SPII/.test(reason))
+    throw new Problem('Google\'s safety filter declined this image. Trying the same request again is unlikely to help.' + code);
+  if (/RECITATION/.test(reason))
+    throw new Problem('Google stopped because the image would be too close to an existing one. Try a different clothes photo or description.' + code);
+  if (words) throw new Problem(`Google wasn't able to make this image. It said:\n\n${words.slice(0, 400)}`);
+  throw new Problem('Google wasn\'t able to make this image and didn\'t clearly say why. It may be a glitch, so try once more. If it happens again, treat it as a no for this request.' + code);
 }
 
 const image = p => ({ inlineData: { mimeType: p.mime, data: p.b64 } });
@@ -293,6 +300,56 @@ $('share').onclick = async () => {
   try { await navigator.share({ files }); say('resultMsg', ''); }
   catch (e) { if (e.name !== 'AbortError') say('resultMsg', `Sharing didn't work (${e.name}). Please tap Share again.`); }
 };
+
+// ---------- Enlarged view: pinch or double-tap to zoom, drag to move ----------
+let zoom = 1, panX = 0, panY = 0, lastTap = null, moved = false;
+const fingers = new Map(), stage = $('stage'), big = $('bigPic');
+function place() {
+  const spareX = Math.max(0, (big.offsetWidth * zoom - stage.clientWidth) / 2);
+  const spareY = Math.max(0, (big.offsetHeight * zoom - stage.clientHeight) / 2);
+  panX = Math.min(spareX, Math.max(-spareX, panX));
+  panY = Math.min(spareY, Math.max(-spareY, panY));
+  big.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+}
+function zoomTo(z, x, y) { // keep the point under the finger still
+  z = Math.min(5, Math.max(1, z));
+  const px = x - stage.clientWidth / 2, py = y - stage.clientHeight / 2, k = z / zoom;
+  panX = px - (px - panX) * k; panY = py - (py - panY) * k; zoom = z;
+  place();
+}
+const spread = () => { const [a, b] = [...fingers.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+stage.onpointerdown = e => {
+  if (fingers.size === 2) return;
+  try { stage.setPointerCapture(e.pointerId); } catch {}
+  if (!fingers.size) moved = false;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
+  if (fingers.size === 2) moved = true;
+};
+stage.onpointermove = e => {
+  const f = fingers.get(e.pointerId);
+  if (!f) return;
+  const before = fingers.size === 2 ? spread() : null, dx = e.clientX - f.x, dy = e.clientY - f.y;
+  f.x = e.clientX; f.y = e.clientY;
+  if (Math.hypot(f.x - f.x0, f.y - f.y0) > 10) moved = true;
+  if (before) { const now = spread(); panX += now.x - before.x; panY += now.y - before.y; zoomTo(zoom * now.d / before.d, now.x, now.y); }
+  else if (zoom > 1) { panX += dx; panY += dy; place(); }
+};
+stage.onpointercancel = e => { fingers.delete(e.pointerId); lastTap = null; };
+stage.onpointerup = e => {
+  if (!fingers.delete(e.pointerId) || fingers.size) return;
+  if (moved) { lastTap = null; return; }
+  const near = lastTap && e.timeStamp - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40;
+  if (near) { zoomTo(zoom > 1 ? 1 : 2.5, e.clientX, e.clientY); lastTap = null; }
+  else lastTap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+};
+$('enlarge').onclick = () => {
+  big.src = versions[at].url;
+  zoom = 1; panX = panY = 0; lastTap = null; fingers.clear();
+  big.style.transform = '';
+  $('viewer').showModal();
+};
+$('closeViewer').onclick = () => $('viewer').close();
+window.addEventListener('resize', () => { if ($('viewer').open) place(); });
 
 // Two taps, because starting over throws the images away.
 $('startOver').onclick = () => {
