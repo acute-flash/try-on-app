@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; connect-src https://generativelanguage.googleapis.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; connect-src blob: data: https://generativelanguage.googleapis.com; base-uri 'none'; form-action 'none'">
 <meta name="robots" content="noindex">
 <meta name="apple-mobile-web-app-title" content="Try-on">
 <title>Try-on</title>
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 
@@ -41,6 +41,11 @@
       <button class="link" id="clothesRemove" type="button" hidden>Remove photo</button>
     </div>
   </div>
+  <div class="field" id="holdBox" hidden>
+    <span class="name" id="holdName"></span>
+    <div id="hold" contenteditable="true" inputmode="none" role="textbox" aria-labelledby="holdName" data-hint="Press and hold here, then tap Paste"></div>
+    <p class="soft small" id="holdInfo"></p>
+  </div>
   <div class="field">
     <label for="say">What should I try on you?</label>
     <textarea id="say" rows="3" placeholder="e.g. whole outfit, no accessories"></textarea>
@@ -65,8 +70,9 @@
   <div class="two"><button class="outline" id="back" type="button">Back one version</button><button class="primary" id="share" type="button">Share</button></div>
 </main>
 
+<div id="catcher" contenteditable="true" inputmode="none" tabindex="-1" aria-hidden="true"></div>
 <div id="working" role="status" hidden><div class="spin" aria-hidden="true"></div><strong>Creating your image</strong><span>Keep this page open. It can take a minute or so.</span></div>
 
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

@@ -182,25 +182,60 @@ function choose(input, kind) {
   input.value = '';
   if (f) return usePhoto(f, kind);
 }
-// The iPhone shows its own small "Paste" bubble first; nothing is read until it is tapped.
+// Take the picture out of a normal paste. Some copies arrive as a file, others only as an inserted <img>.
+async function pictureFrom(e, box) {
+  const d = e.clipboardData, seen = [...(d?.types || [])];
+  const files = [...(d?.files || []), ...[...(d?.items || [])].filter(i => i.kind === 'file').map(i => i.getAsFile())].filter(Boolean);
+  const file = files.find(f => f.type.startsWith('image/')) || files.find(f => !f.type);
+  seen.push(...files.map(f => 'file ' + (f.type || 'unknown')));
+  if (file) { e.preventDefault(); box.textContent = ''; return { blob: file, seen }; }
+  await new Promise(r => setTimeout(r, 150));
+  const src = box.querySelector('img')?.src || '';
+  let blob = null;
+  if (/^(blob|data):/.test(src)) { seen.push('inserted picture'); blob = await fetch(src).then(r => r.blob()).catch(() => null); }
+  box.textContent = '';
+  return { blob, seen };
+}
+// Backup: a box to press and hold, which pastes the same way as any chat app.
+let holdKind = 'me';
+function offerHold(kind, seen) {
+  holdKind = kind;
+  $('hold').textContent = '';
+  $('holdName').textContent = kind === 'me' ? 'Paste your photo here' : 'Paste the clothes photo here';
+  $('holdInfo').textContent = seen ? `Nothing usable was found. If this keeps happening, tell Claude: ${seen.join(', ') || 'empty'}.` : '';
+  $('holdBox').hidden = false;
+  $('holdBox').scrollIntoView({ block: 'nearest' });
+}
+$('hold').onpaste = async e => {
+  const got = await pictureFrom(e, $('hold'));
+  $('hold').blur();
+  got.blob ? await usePhoto(got.blob, holdKind) : offerHold(holdKind, got.seen);
+};
+// One-tap paste. The iPhone shows its own small "Paste" bubble before anything is read.
 async function paste(kind) {
   say('tryMsg', '');
-  let blob = null;
-  try {
-    for (const item of await navigator.clipboard.read()) {
-      const type = item.types.find(t => t.startsWith('image/'));
-      if (type) { blob = await item.getType(type); break; }
-    }
-  } catch (e) {
-    return say('tryMsg', e.name === 'NotAllowedError'
-      ? 'Nothing was pasted. Tap Paste image again, then tap the small Paste bubble that appears.'
-      : 'I couldn\'t read the copied picture. Please copy it again, or tap the box to upload it.');
+  const box = $('catcher'), start = Date.now();
+  let normal = null, got = null;
+  box.onpaste = e => { normal = pictureFrom(e, box); };
+  box.focus({ preventScroll: true });
+  try { document.execCommand('paste'); } catch {}
+  if (normal) got = await normal;
+  else if (Date.now() - start < 100 && navigator.clipboard?.read) { // no bubble appeared, so try the newer way
+    got = { blob: null, seen: [] };
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        got.seen.push(...item.types);
+        const type = item.types.find(t => t.startsWith('image/'));
+        if (type) { got.blob = await item.getType(type); break; }
+      }
+    } catch (e) { got.seen.push(e.name); }
   }
-  if (!blob) return say('tryMsg', 'There\'s no copied picture to paste. You may have copied a link or text. Press and hold the picture, choose Copy, then try again.');
-  return usePhoto(blob, kind);
+  box.blur();
+  got?.blob ? await usePhoto(got.blob, kind) : offerHold(kind, got?.seen);
 }
 async function usePhoto(f, kind) {
   say('tryMsg', '');
+  $('holdBox').hidden = true;
   try {
     const j = await toJpeg(f, kind === 'me' ? 2048 : 1536, 0.92);
     const p = { b64: await toB64(j.blob), mime: 'image/jpeg', url: URL.createObjectURL(j.blob), ratio: nearestRatio(j.w, j.h) };
@@ -219,7 +254,6 @@ function drawPhotos() {
 $('meFile').onchange = e => choose(e.target, 'me');
 $('clothesFile').onchange = e => choose(e.target, 'clothes');
 for (const kind of ['me', 'clothes']) {
-  $(kind + 'Paste').hidden = !navigator.clipboard?.read;
   $(kind + 'Paste').onclick = () => paste(kind);
 }
 $('clothesRemove').onclick = () => { URL.revokeObjectURL(clothes.url); clothes = null; drawPhotos(); };

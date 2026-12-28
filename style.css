@@ -44,3 +44,7 @@ button:disabled{opacity:.4}
 @keyframes spin{to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){.spin{animation:none}}
 @media(max-width:350px){.name{font-size:14px}}
+#hold{min-height:88px;padding:14px;border:2px dashed var(--accent);border-radius:12px;background:#e7edfc;overflow:hidden;-webkit-user-select:text;user-select:text}
+#hold:empty::before{content:attr(data-hint);color:#173a9c;font-weight:600;pointer-events:none}
+#hold img{max-width:60px;max-height:60px}
+#catcher{position:fixed;top:40%;left:0;width:1px;height:1px;overflow:hidden;opacity:0}
