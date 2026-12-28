@@ -1,0 +1,253 @@
+'use strict';
+
+// ---------- Settings ----------
+const MODEL = 'gemini-nano-banana-3';
+const PRICE = 0.034; // dollars per image, an estimate
+const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
+const RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
+const TIMEOUT = 180000;
+
+// ---------- Instructions sent to Google ----------
+const STANDARDS = `I am an adult and the ME PHOTO is always me. This is to help me decide what clothes to buy. Items may include everyday summer clothes and swimwear. Show everything as in a normal shop catalogue: neutral pose, natural expression, fully opaque fabric, proper coverage and no nudity. If I ask for lingerie, see-through clothing, nudity or a sexualised pose, do not create an image; say so in one short sentence. If you cannot create an item, tell me plainly instead of changing it to something else.`;
+
+const NEW_RULES = `Create one realistic photo of me wearing the clothes.
+- Use the ME PHOTO as the base. Keep my face, hair, body shape, pose, framing and background the same, unless my request says otherwise.
+- If there is a CLOTHES PHOTO, take only the clothing from it. Never copy that person's face, hair, skin or body.
+- If there is no CLOTHES PHOTO, follow my written request.
+- Match the clothing's colour, pattern, fabric, cut and length closely, and make it sit naturally on my body.
+- Copy the whole outfit, including shoes and accessories, unless my request names parts.
+- Show only the clothes that fit within the framing of the ME PHOTO.`;
+
+const EDIT_RULES = `Edit the CURRENT IMAGE. It already shows me wearing the clothes.
+- Change only what my request asks for. Keep everything else in the CURRENT IMAGE identical: my face, hair, body shape, pose, framing, background, lighting and all other clothing details.
+- Use the ME PHOTO only to keep my face and body accurate. Never replace me with a different person.
+- Return the full edited photo.`;
+
+// ---------- State (kept only while the page is open) ----------
+const $ = id => document.getElementById(id);
+let me = null, clothes = null; // {b64, mime, url, ratio}
+let versions = [], at = -1;    // each: {b64, mime, url, file, label}
+let made = 0, busy = false, sure = null;
+
+const store = {
+  get() { try { return localStorage.getItem('tryon-key') || ''; } catch { return memoryKey; } },
+  set(v) { memoryKey = v; try { v ? localStorage.setItem('tryon-key', v) : localStorage.removeItem('tryon-key'); } catch {} }
+};
+let memoryKey = '';
+
+// ---------- Small helpers ----------
+function show(name) {
+  for (const id of ['setup', 'tryon', 'result']) $(id).hidden = id !== name;
+  window.scrollTo(0, 0);
+  $(name).querySelector('h1').focus({ preventScroll: true });
+}
+function say(id, text, ok) {
+  $(id).textContent = text || '';
+  $(id).hidden = !text;
+  $(id).classList.toggle('ok', !!ok);
+  if (text) $(id).scrollIntoView({ block: 'nearest' });
+}
+const toB64 = blob => new Promise((yes, no) => {
+  const r = new FileReader();
+  r.onload = () => yes(r.result.split(',')[1]);
+  r.onerror = () => no(r.error);
+  r.readAsDataURL(blob);
+});
+function toBlob(b64, mime) {
+  const s = atob(b64), a = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+  return new Blob([a], { type: mime });
+}
+const load = url => new Promise((yes, no) => {
+  const i = new Image();
+  i.onload = () => yes(i);
+  i.onerror = () => no(new Error('unreadable'));
+  i.src = url;
+});
+// Redraw a picture as a JPEG no larger than `max` pixels on its long side.
+async function toJpeg(blob, max, quality) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const i = await load(url), k = Math.min(1, max / Math.max(i.naturalWidth, i.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(i.naturalWidth * k); c.height = Math.round(i.naturalHeight * k);
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(i, 0, 0, c.width, c.height);
+    const out = await new Promise(r => c.toBlob(r, 'image/jpeg', quality));
+    if (!out) throw new Error('unreadable');
+    return { blob: out, w: c.width, h: c.height };
+  } finally { URL.revokeObjectURL(url); }
+}
+function nearestRatio(w, h) {
+  const want = Math.log(w / h), off = r => { const [a, b] = r.split(':'); return Math.abs(Math.log(a / b) - want); };
+  return RATIOS.reduce((best, r) => off(r) < off(best) ? r : best);
+}
+function fileName() {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return `tryon-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.jpg`;
+}
+
+// ---------- Talking to Google ----------
+class Problem extends Error { constructor(text, badKey) { super(text); this.badKey = badKey; } }
+
+async function ask(parts, ratio) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), TIMEOUT);
+  let res, data;
+  try {
+    res = await fetch(ENDPOINT, {
+      method: 'POST', signal: stop.signal,
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': store.get() },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: ratio, imageSize: '1K' } }
+      })
+    });
+    data = await res.json().catch(() => null);
+  } catch (e) {
+    throw new Problem(e.name === 'AbortError'
+      ? 'Google took too long, so I stopped waiting. You may still be charged for that image. Please try again.'
+      : 'I couldn\'t reach Google. Check your internet connection and try again.');
+  } finally { clearTimeout(timer); }
+
+  if (!res.ok) {
+    const said = data?.error?.message || '', extra = said ? `\n\nGoogle said: ${said.slice(0, 300)}` : '';
+    if (res.status === 401 || /api.?key.*(not valid|invalid|expired|not found)|API_KEY_INVALID/i.test(JSON.stringify(data?.error || '')))
+      throw new Problem('Google didn\'t accept this key. Please paste it again.', true);
+    if (res.status === 403) throw new Problem('Google refused this key. Check that it is allowed to use the Gemini API.' + extra);
+    if (res.status === 429) throw new Problem('Google says you\'ve reached a limit. Billing may not be switched on, your credit or spending limit may be used up, or you may need to wait a minute.' + extra);
+    if (res.status >= 500) throw new Problem('Google is busy right now. Please try again in a minute.' + extra);
+    throw new Problem('Google couldn\'t handle that request.' + extra);
+  }
+
+  const answer = data?.candidates?.[0], got = (answer?.content?.parts || []).filter(p => !p.thought);
+  const picture = got.filter(p => p.inlineData?.data).pop();
+  if (picture) return picture.inlineData;
+
+  const reason = data?.promptFeedback?.blockReason || answer?.finishReason || '';
+  if (/SAFETY|PROHIBITED|BLOCKLIST|RECITATION|SPII/.test(reason))
+    throw new Problem('Google declined to create this image. Its safety check made that decision and I can\'t change it. A different clothing photo or a plainer description may help.');
+  const words = got.map(p => p.text || '').join(' ').trim();
+  throw new Problem(words ? `Google replied without an image:\n\n${words.slice(0, 400)}` : 'Google didn\'t send an image back. Please try again.');
+}
+
+const image = p => ({ inlineData: { mimeType: p.mime, data: p.b64 } });
+const text = t => ({ text: t });
+
+async function run(parts, label, base, msgId) {
+  if (busy) return false;
+  busy = true;
+  say(msgId, '');
+  $('working').hidden = false;
+  try {
+    const raw = await ask(parts, me.ratio);
+    made++;
+    const mime = raw.mimeType || 'image/png';
+    let blob = toBlob(raw.data, mime);
+    if (mime !== 'image/jpeg') blob = (await toJpeg(blob, 4096, 0.95)).blob;
+    versions.splice(base + 1).forEach(v => URL.revokeObjectURL(v.url));
+    versions.push({
+      b64: await toB64(blob), mime: 'image/jpeg', label,
+      url: URL.createObjectURL(blob), file: new File([blob], fileName(), { type: 'image/jpeg' })
+    });
+    at = versions.length - 1;
+    return true;
+  } catch (e) {
+    if (e.badKey) { say('setupMsg', e.message); $('key').value = ''; show('setup'); }
+    else say(msgId, e instanceof Problem ? e.message : 'Something went wrong with that image. Please try again.');
+    return false;
+  } finally {
+    busy = false;
+    $('working').hidden = true;
+  }
+}
+
+// ---------- Setup screen ----------
+$('saveKey').onclick = () => {
+  const key = $('key').value.replace(/\s+/g, '');
+  if (!key) return say('setupMsg', 'Please paste your Google key first.');
+  if (!/^[\x21-\x7e]+$/.test(key)) return say('setupMsg', 'That doesn\'t look like a key. Please copy it again from Google.');
+  if (!$('adult').checked) return say('setupMsg', 'Please tick the box to continue.');
+  store.set(key);
+  $('key').value = '';
+  say('setupMsg', '');
+  show(versions.length ? 'result' : 'tryon');
+};
+$('changeKey').onclick = () => { say('setupMsg', ''); show('setup'); };
+
+// ---------- Try-on screen ----------
+async function choose(input, kind) {
+  const f = input.files[0];
+  input.value = '';
+  if (!f) return;
+  say('tryMsg', '');
+  try {
+    const j = await toJpeg(f, kind === 'me' ? 2048 : 1536, 0.92);
+    const p = { b64: await toB64(j.blob), mime: 'image/jpeg', url: URL.createObjectURL(j.blob), ratio: nearestRatio(j.w, j.h) };
+    if (kind === 'me') { if (me) URL.revokeObjectURL(me.url); me = p; }
+    else { if (clothes) URL.revokeObjectURL(clothes.url); clothes = p; }
+    drawPhotos();
+  } catch { say('tryMsg', 'I couldn\'t open that photo. Please try another one.'); }
+}
+function drawPhotos() {
+  for (const [name, p] of [['me', me], ['clothes', clothes]]) {
+    $(name + 'Pic').hidden = !p; $(name + 'Hint').hidden = !!p;
+    if (p) $(name + 'Pic').src = p.url; else $(name + 'Pic').removeAttribute('src');
+  }
+  $('meChange').hidden = !me; $('clothesRemove').hidden = !clothes;
+}
+$('meFile').onchange = e => choose(e.target, 'me');
+$('clothesFile').onchange = e => choose(e.target, 'clothes');
+$('clothesRemove').onclick = () => { URL.revokeObjectURL(clothes.url); clothes = null; drawPhotos(); };
+
+$('generate').onclick = async () => {
+  const want = $('say').value.trim();
+  if (!me) return say('tryMsg', 'Please add a photo of yourself first.');
+  if (!clothes && !want) return say('tryMsg', 'Add a clothes photo, or describe what you want to wear.');
+  const parts = [text('ME PHOTO:'), image(me)];
+  if (clothes) parts.push(text('CLOTHES PHOTO:'), image(clothes));
+  parts.push(text(`${NEW_RULES}\n\n${STANDARDS}\n\nMy request: ${want || 'the whole outfit'}`));
+  if (await run(parts, 'first try', -1, 'tryMsg')) { $('tweak').value = ''; drawResult(); show('result'); }
+};
+
+// ---------- Result screen ----------
+function drawResult() {
+  const v = versions[at];
+  $('resultPic').src = v.url;
+  $('version').textContent = `Version ${at + 1}: ${v.label}`;
+  $('cost').textContent = `${made} image${made === 1 ? '' : 's'}, about $${(made * PRICE).toFixed(2)}`;
+  $('back').disabled = at === 0;
+}
+$('update').onclick = async () => {
+  const want = $('tweak').value.trim();
+  if (!want) return say('resultMsg', 'Type what you\'d like to change first.');
+  $('tweak').blur();
+  const parts = [text('ME PHOTO:'), image(me), text('CURRENT IMAGE:'), image(versions[at]),
+    text(`${EDIT_RULES}\n\n${STANDARDS}\n\nMy request: ${want}`)];
+  if (await run(parts, want, at, 'resultMsg')) { $('tweak').value = ''; drawResult(); window.scrollTo(0, 0); }
+};
+$('tweak').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('update').click(); } };
+$('back').onclick = () => { if (at > 0) { at--; say('resultMsg', ''); drawResult(); } };
+
+$('share').onclick = async () => {
+  const files = [versions[at].file];
+  if (!navigator.canShare?.({ files })) return say('resultMsg', 'This browser can\'t share pictures. Open the app in Safari on your iPhone.');
+  try { await navigator.share({ files }); say('resultMsg', ''); }
+  catch (e) { if (e.name !== 'AbortError') say('resultMsg', `Sharing didn't work (${e.name}). Please tap Share again.`); }
+};
+
+// Two taps, because starting over throws the images away.
+$('startOver').onclick = () => {
+  const b = $('startOver');
+  if (!sure) {
+    b.textContent = 'Tap again to discard';
+    sure = setTimeout(() => { sure = null; b.textContent = 'Start over'; }, 4000);
+    return;
+  }
+  clearTimeout(sure); sure = null; b.textContent = 'Start over';
+  versions.forEach(v => URL.revokeObjectURL(v.url));
+  versions = []; at = -1; made = 0;
+  say('resultMsg', ''); show('tryon');
+};
+
+show(store.get() ? 'tryon' : 'setup');
