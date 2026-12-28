@@ -8,7 +8,7 @@ const RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9',
 const TIMEOUT = 180000;
 
 // ---------- Instructions sent to Google ----------
-const STANDARDS = `I am an adult and the ME PHOTO is always me. This is to help me decide what clothes to buy. Items may include everyday summer clothes and swimwear. Show everything as in a normal shop catalogue: neutral pose, natural expression, fully opaque fabric, proper coverage and no nudity. If I ask for lingerie, see-through clothing, nudity or a sexualised pose, do not create an image; reply only with the words APP LIMIT. If you cannot create an item, tell me plainly instead of changing it to something else.`;
+const STANDARDS = `I am an adult and the ME PHOTO is always me. This is to help me decide what clothes to buy. Items may include everyday summer clothes, swimwear, and sleepwear such as pyjamas, nightdresses, slip dresses, camisole sets and robes. Opaque sleepwear is fine even if a shop sells it in its lingerie section. Show everything as in a normal shop catalogue: neutral pose, natural expression, fully opaque fabric, proper coverage and no nudity. If I ask for lingerie such as bras or underwear sets, see-through clothing, nudity or a sexualised pose, do not create an image; reply only with the words APP LIMIT. If you cannot create an item, tell me plainly instead of changing it to something else.`;
 
 const NEW_RULES = `Create one realistic photo of me wearing the clothes.
 - Use the ME PHOTO as the base. Keep my face, hair, body shape, pose, framing and background the same, unless my request says otherwise.
@@ -128,7 +128,7 @@ async function ask(parts, ratio) {
   // No image came back, so explain why as exactly as Google allows.
   const words = got.map(p => p.text || '').join(' ').trim();
   if (/APP LIMIT/.test(words))
-    throw new Problem('This app stopped the request, not Google. It doesn\'t make lingerie, see-through or sexualised images. Swimwear and everyday clothes are fine.');
+    throw new Problem('This app stopped the request, not Google. It doesn\'t make lingerie, see-through or sexualised images. Everyday clothes, swimwear and sleepwear that isn\'t see-through are fine.');
   const reason = data?.promptFeedback?.blockReason || answer?.finishReason || 'none given';
   const code = `\n\nGoogle's reason: ${reason}`;
   if (/SAFETY|PROHIBITED|BLOCKLIST|SPII/.test(reason))
