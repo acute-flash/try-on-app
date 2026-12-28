@@ -177,10 +177,29 @@ $('saveKey').onclick = () => {
 $('changeKey').onclick = () => { say('setupMsg', ''); show('setup'); };
 
 // ---------- Try-on screen ----------
-async function choose(input, kind) {
+function choose(input, kind) {
   const f = input.files[0];
   input.value = '';
-  if (!f) return;
+  if (f) return usePhoto(f, kind);
+}
+// The iPhone shows its own small "Paste" bubble first; nothing is read until it is tapped.
+async function paste(kind) {
+  say('tryMsg', '');
+  let blob = null;
+  try {
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find(t => t.startsWith('image/'));
+      if (type) { blob = await item.getType(type); break; }
+    }
+  } catch (e) {
+    return say('tryMsg', e.name === 'NotAllowedError'
+      ? 'Nothing was pasted. Tap Paste image again, then tap the small Paste bubble that appears.'
+      : 'I couldn\'t read the copied picture. Please copy it again, or tap the box to upload it.');
+  }
+  if (!blob) return say('tryMsg', 'There\'s no copied picture to paste. You may have copied a link or text. Press and hold the picture, choose Copy, then try again.');
+  return usePhoto(blob, kind);
+}
+async function usePhoto(f, kind) {
   say('tryMsg', '');
   try {
     const j = await toJpeg(f, kind === 'me' ? 2048 : 1536, 0.92);
@@ -199,6 +218,10 @@ function drawPhotos() {
 }
 $('meFile').onchange = e => choose(e.target, 'me');
 $('clothesFile').onchange = e => choose(e.target, 'clothes');
+for (const kind of ['me', 'clothes']) {
+  $(kind + 'Paste').hidden = !navigator.clipboard?.read;
+  $(kind + 'Paste').onclick = () => paste(kind);
+}
 $('clothesRemove').onclick = () => { URL.revokeObjectURL(clothes.url); clothes = null; drawPhotos(); };
 
 $('generate').onclick = async () => {

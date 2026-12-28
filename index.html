@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex">
 <meta name="apple-mobile-web-app-title" content="Try-on">
 <title>Try-on</title>
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 
@@ -31,11 +31,13 @@
     <div class="slot">
       <span class="name">You</span>
       <label class="photo"><input id="meFile" type="file" accept="image/*" aria-label="Your photo"><img id="mePic" alt="Your photo" hidden><span id="meHint">Add photo</span></label>
+      <button class="outline paste" id="mePaste" type="button" aria-label="Paste image of you">Paste image</button>
       <label class="link" for="meFile" id="meChange" hidden>Change photo</label>
     </div>
     <div class="slot">
       <span class="name">Clothes (optional)</span>
       <label class="photo"><input id="clothesFile" type="file" accept="image/*" aria-label="Clothes photo"><img id="clothesPic" alt="Clothes photo" hidden><span id="clothesHint">Add photo</span></label>
+      <button class="outline paste" id="clothesPaste" type="button" aria-label="Paste image of clothes">Paste image</button>
       <button class="link" id="clothesRemove" type="button" hidden>Remove photo</button>
     </div>
   </div>
@@ -65,6 +67,6 @@
 
 <div id="working" role="status" hidden><div class="spin" aria-hidden="true"></div><strong>Creating your image</strong><span>Keep this page open. It can take a minute or so.</span></div>
 
-<script src="app.js?v=2"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
