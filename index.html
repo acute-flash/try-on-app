@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex">
 <meta name="apple-mobile-web-app-title" content="Try-on">
 <title>Try-on</title>
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 
@@ -66,7 +66,7 @@
   <div class="bar soft small"><span id="version"></span><span id="cost"></span></div>
   <div class="field">
     <label for="tweak">Change something</label>
-    <div class="row"><input id="tweak" type="text" autocomplete="off" placeholder="e.g. make it navy"><button class="dark" id="update" type="button">Update</button></div>
+    <div class="row"><textarea id="tweak" rows="2" autocomplete="off" placeholder="e.g. make it navy"></textarea><button class="dark" id="update" type="button">Update</button></div>
   </div>
   <p class="notice" id="resultMsg" role="alert" hidden></p>
   <div class="push"></div>
@@ -81,6 +81,6 @@
 <div id="catcher" contenteditable="true" inputmode="none" tabindex="-1" aria-hidden="true"></div>
 <div id="working" role="status" hidden><div class="spin" aria-hidden="true"></div><strong>Creating your image</strong><span>Keep this page open. It can take a minute or so.</span></div>
 
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

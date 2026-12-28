@@ -275,7 +275,7 @@ $('generate').onclick = async () => {
   const parts = [text('ME PHOTO:'), image(me)];
   if (clothes) parts.push(text('CLOTHES PHOTO:'), image(clothes));
   parts.push(text(`${NEW_RULES}\n\n${STANDARDS}\n\nMy request: ${want || 'the whole outfit'}`));
-  if (await run(parts, 'first try', -1, 'tryMsg')) { $('tweak').value = ''; drawResult(); show('result'); }
+  if (await run(parts, 'first try', -1, 'tryMsg')) { drawResult(); show('result'); setTweak(''); }
 };
 
 // ---------- Result screen ----------
@@ -292,13 +292,16 @@ $('update').onclick = async () => {
   $('tweak').blur();
   const parts = [text('ME PHOTO:'), image(me), text('CURRENT IMAGE:'), image(versions[at]),
     text(`${EDIT_RULES}\n\n${STANDARDS}\n\nMy request: ${want}`)];
-  if (await run(parts, want, at, 'resultMsg')) { $('tweak').value = ''; drawResult(); window.scrollTo(0, 0); }
+  if (await run(parts, want.replace(/\s+/g, ' '), at, 'resultMsg')) { setTweak(''); drawResult(); window.scrollTo(0, 0); }
 };
-// Return must not send while a Chinese word is still being chosen. Safari ends the word just before
-// it reports the key, so it is recognised by key code 229 or by the word having only just ended.
-let wordEnded = -1000;
-$('tweak').addEventListener('compositionend', e => { wordEnded = e.timeStamp; });
-$('tweak').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && e.timeStamp - wordEnded > 100) { e.preventDefault(); $('update').click(); } };
+// Return starts a new line; only the Update button sends. The box grows as you type.
+function setTweak(value) { $('tweak').value = value; growTweak(); }
+function growTweak() {
+  const t = $('tweak');
+  t.style.height = 'auto';
+  if (t.scrollHeight) t.style.height = `${t.scrollHeight + 3}px`; // 3 = top and bottom border
+}
+$('tweak').oninput = growTweak;
 $('back').onclick = () => { if (at > 0) { at--; say('resultMsg', ''); drawResult(); } };
 
 $('share').onclick = async () => {
@@ -393,10 +396,11 @@ $('undo').onclick = () => {
   const old = bin;
   clearTimeout(old.timer); bin = null; $('undoBar').hidden = true;
   ({ me, clothes, versions, at, made } = old);
-  $('say').value = old.say; $('tweak').value = old.tweak;
+  $('say').value = old.say;
   drawPhotos();
   if (versions.length) drawResult();
   show(old.screen);
+  setTweak(old.tweak);
 };
 
 // Two taps, because starting over throws the images away.
