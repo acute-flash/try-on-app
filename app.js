@@ -23,10 +23,13 @@ const EDIT_RULES = `Edit the CURRENT IMAGE. It already shows me wearing the clot
 - Use the ME PHOTO only to keep my face and body accurate. Never replace me with a different person.
 - Return the full edited photo.`;
 
+const EXTRA_RULES = `- My request is about the CLOTHES PHOTO. Take only the item or items my request names from it, matching the colour, pattern, fabric, cut and length closely. Never copy that person's face, hair, skin, body, pose or background.
+- The new item replaces whatever I am wearing in the same place. Keep every other item I am wearing in the CURRENT IMAGE exactly as it is.`;
+
 // ---------- State (kept only while the page is open) ----------
 const $ = id => document.getElementById(id);
-let me = null, clothes = null; // {b64, mime, url, ratio}
-let versions = [], at = -1;    // each: {b64, mime, url, file, label}
+let me = null, clothes = null, extra = null; // {b64, mime, url, ratio}; extra is the photo added to a tweak
+let versions = [], at = -1;    // each: {url, thumb, file, label, from}; at is the one showing
 let made = 0, busy = false, sure = null;
 
 const store = {
@@ -86,6 +89,11 @@ function nearestRatio(w, h) {
 function fileName() {
   const d = new Date(), p = n => String(n).padStart(2, '0');
   return `tryon-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.jpg`;
+}
+
+// Free the memory used by pictures that are no longer needed.
+function drop(...things) {
+  for (const t of things) if (t) { URL.revokeObjectURL(t.url); if (t.thumb && t.thumb !== t.url) URL.revokeObjectURL(t.thumb); }
 }
 
 // ---------- Talking to Google ----------
@@ -153,10 +161,10 @@ async function run(parts, label, base, msgId) {
     const mime = raw.mimeType || 'image/png';
     let blob = toBlob(raw.data, mime);
     if (mime !== 'image/jpeg') blob = (await toJpeg(blob, 4096, 0.95)).blob;
-    versions.splice(base + 1).forEach(v => URL.revokeObjectURL(v.url));
+    const small = (await toJpeg(blob, 200, 0.8)).blob; // also proves that the picture can be opened
     versions.push({
-      b64: await toB64(blob), mime: 'image/jpeg', label,
-      url: URL.createObjectURL(blob), file: new File([blob], fileName(), { type: 'image/jpeg' })
+      label, from: base, url: URL.createObjectURL(blob), thumb: URL.createObjectURL(small),
+      file: new File([blob], fileName(), { type: 'image/jpeg' })
     });
     at = versions.length - 1;
     return true;
@@ -208,7 +216,8 @@ let holdKind = 'me';
 function offerHold(kind, seen) {
   holdKind = kind;
   $('hold').textContent = '';
-  $('holdName').textContent = kind === 'me' ? 'Paste your photo here' : 'Paste the clothes photo here';
+  $('holdName').textContent = { me: 'Paste your photo here', clothes: 'Paste the clothes photo here', extra: 'Paste the new clothes photo here' }[kind];
+  $(kind === 'extra' ? 'extraRow' : 'pair').after($('holdBox'));
   $('holdInfo').textContent = seen ? `Nothing usable was found. If this keeps happening, tell Claude: ${seen.join(', ') || 'empty'}.` : '';
   $('holdBox').hidden = false;
   $('holdBox').scrollIntoView({ block: 'nearest' });
@@ -220,7 +229,7 @@ $('hold').onpaste = async e => {
 };
 // One-tap paste. The iPhone shows its own small "Paste" bubble before anything is read.
 async function paste(kind) {
-  say('tryMsg', '');
+  say(msgFor(kind), '');
   const box = $('catcher'), start = Date.now();
   let normal = null, got = null;
   box.onpaste = e => { normal = pictureFrom(e, box); };
@@ -240,33 +249,38 @@ async function paste(kind) {
   box.blur();
   got?.blob ? await usePhoto(got.blob, kind) : offerHold(kind, got?.seen);
 }
+const msgFor = kind => kind === 'extra' ? 'resultMsg' : 'tryMsg';
 async function usePhoto(f, kind) {
   forget();
   const started = session;
-  say('tryMsg', '');
+  say(msgFor(kind), '');
   $('holdBox').hidden = true;
   try {
     const j = await toJpeg(f, kind === 'me' ? 2048 : 1536, 0.92);
     const p = { b64: await toB64(j.blob), mime: 'image/jpeg', url: URL.createObjectURL(j.blob), ratio: nearestRatio(j.w, j.h) };
     if (started !== session) return URL.revokeObjectURL(p.url); // cleared while the photo was loading
-    if (kind === 'me') { if (me) URL.revokeObjectURL(me.url); me = p; }
-    else { if (clothes) URL.revokeObjectURL(clothes.url); clothes = p; }
+    if (kind === 'me') { drop(me); me = p; }
+    else if (kind === 'clothes') { drop(clothes); clothes = p; }
+    else { drop(extra); extra = p; }
     drawPhotos();
-  } catch { say('tryMsg', 'I couldn\'t open that photo. Please try another one.'); }
+  } catch { say(msgFor(kind), 'I couldn\'t open that photo. Please try another one.'); }
 }
 function drawPhotos() {
-  for (const [name, p] of [['me', me], ['clothes', clothes]]) {
+  for (const [name, p] of [['me', me], ['clothes', clothes], ['extra', extra]]) {
     $(name + 'Pic').hidden = !p; $(name + 'Hint').hidden = !!p;
     if (p) $(name + 'Pic').src = p.url; else $(name + 'Pic').removeAttribute('src');
   }
   $('meChange').hidden = !me; $('clothesRemove').hidden = !clothes;
+  $('extraRemove').hidden = !extra; $('extraNote').hidden = !!extra;
 }
 $('meFile').onchange = e => choose(e.target, 'me');
 $('clothesFile').onchange = e => choose(e.target, 'clothes');
-for (const kind of ['me', 'clothes']) {
+$('extraFile').onchange = e => choose(e.target, 'extra');
+for (const kind of ['me', 'clothes', 'extra']) {
   $(kind + 'Paste').onclick = () => paste(kind);
 }
-$('clothesRemove').onclick = () => { URL.revokeObjectURL(clothes.url); clothes = null; drawPhotos(); };
+$('clothesRemove').onclick = () => { drop(clothes); clothes = null; drawPhotos(); };
+$('extraRemove').onclick = () => { drop(extra); extra = null; drawPhotos(); };
 
 $('generate').onclick = async () => {
   const want = $('say').value.trim();
@@ -275,24 +289,51 @@ $('generate').onclick = async () => {
   const parts = [text('ME PHOTO:'), image(me)];
   if (clothes) parts.push(text('CLOTHES PHOTO:'), image(clothes));
   parts.push(text(`${NEW_RULES}\n\n${STANDARDS}\n\nMy request: ${want || 'the whole outfit'}`));
-  if (await run(parts, 'first try', -1, 'tryMsg')) { drawResult(); show('result'); setTweak(''); }
+  if (await run(parts, want.replace(/\s+/g, ' ') || 'whole outfit', -1, 'tryMsg')) { drawResult(); show('result'); setTweak(''); }
 };
 
 // ---------- Result screen ----------
 function drawResult() {
   const v = versions[at];
   $('resultPic').src = v.url;
-  $('version').textContent = `Version ${at + 1}: ${v.label}`;
+  const branched = i => i > 0 && versions[i].from !== i - 1;
+  $('version').textContent = `Version ${at + 1}${branched(at) ? ` (from ${v.from + 1})` : ''}: ${v.label}`;
   $('cost').textContent = `${made} image${made === 1 ? '' : 's'}, about $${(made * PRICE).toFixed(2)}`;
-  $('back').disabled = at === 0;
+  $('thumbs').replaceChildren(...versions.map((x, i) => {
+    const b = document.createElement('button'), pic = new Image();
+    b.type = 'button'; pic.alt = ''; pic.src = x.thumb;
+    b.append(pic, `${i + 1}${branched(i) ? ` · from ${x.from + 1}` : ''}`);
+    b.setAttribute('aria-label', `Version ${i + 1}${branched(i) ? `, from version ${x.from + 1}` : ''}: ${x.label}`);
+    if (i === at) b.setAttribute('aria-current', 'true');
+    b.onclick = () => { at = i; say('resultMsg', ''); drawResult(); };
+    return b;
+  }));
+  keepInView();
 }
+// Slide the row, never the page, so that the current thumbnail shows.
+function keepInView() {
+  const row = $('thumbs'), b = row.children[at];
+  if (!b) return;
+  const left = b.offsetLeft - row.offsetLeft, right = left + b.offsetWidth;
+  if (left < thumbsAt) thumbsAt = left - 10;
+  else if (right > thumbsAt + row.clientWidth) thumbsAt = right - row.clientWidth + 10;
+  row.scrollLeft = thumbsAt;
+}
+let thumbsAt = 0;
+$('thumbs').onscroll = () => { thumbsAt = $('thumbs').scrollLeft; };
 $('update').onclick = async () => {
   const want = $('tweak').value.trim();
-  if (!want) return say('resultMsg', 'Type what you\'d like to change first.');
+  if (!want) return say('resultMsg', extra ? 'Type what to take from the photo first, such as "add the top".' : 'Type what you\'d like to change first.');
   $('tweak').blur();
-  const parts = [text('ME PHOTO:'), image(me), text('CURRENT IMAGE:'), image(versions[at]),
-    text(`${EDIT_RULES}\n\n${STANDARDS}\n\nMy request: ${want}`)];
-  if (await run(parts, want.replace(/\s+/g, ' '), at, 'resultMsg')) { setTweak(''); drawResult(); window.scrollTo(0, 0); }
+  const base = at, parts = [text('ME PHOTO:'), image(me), text('CURRENT IMAGE:'),
+    image({ mime: 'image/jpeg', b64: await toB64(versions[base].file) })];
+  if (extra) parts.push(text('CLOTHES PHOTO:'), image(extra));
+  parts.push(text(`${EDIT_RULES}${extra ? `\n${EXTRA_RULES}` : ''}\n\n${STANDARDS}\n\nMy request: ${want}`));
+  if (await run(parts, want.replace(/\s+/g, ' '), base, 'resultMsg')) {
+    setTweak(''); drop(extra); extra = null; drawPhotos(); $('holdBox').hidden = true;
+    drawResult(); window.scrollTo(0, 0);
+    if (versions.length === 15) say('resultMsg', 'You have 15 versions. Share your favourites, in case the app reloads.', true);
+  }
 };
 // Return starts a new line; only the Update button sends. The box grows as you type.
 function setTweak(value) { $('tweak').value = value; growTweak(); }
@@ -302,7 +343,6 @@ function growTweak() {
   if (t.scrollHeight) t.style.height = `${t.scrollHeight + 3}px`; // 3 = top and bottom border
 }
 $('tweak').oninput = growTweak;
-$('back').onclick = () => { if (at > 0) { at--; say('resultMsg', ''); drawResult(); } };
 
 $('share').onclick = async () => {
   const files = [versions[at].file];
@@ -366,21 +406,21 @@ let session = 0, bin = null; // bin holds what was just cleared
 function forget() { // the cleared things can no longer come back
   if (!bin) return;
   clearTimeout(bin.timer);
-  for (const p of [bin.me, bin.clothes, ...bin.versions]) if (p) URL.revokeObjectURL(p.url);
+  drop(bin.me, bin.clothes, bin.extra, ...bin.versions);
   bin = null;
   $('undoBar').hidden = true;
 }
 function calmStartOver() { clearTimeout(sure); sure = null; $('startOver').textContent = 'Start over'; }
 function clearAll() {
   if (busy) return;
-  const old = { me, clothes, versions, at, made, say: $('say').value, tweak: $('tweak').value, screen: $('result').hidden ? 'tryon' : 'result' };
+  const old = { me, clothes, extra, versions, at, made, say: $('say').value, tweak: $('tweak').value, screen: $('result').hidden ? 'tryon' : 'result' };
   session++;
   calmStartOver();
-  me = clothes = null; versions = []; at = -1; made = 0;
+  me = clothes = extra = null; versions = []; at = -1; made = 0;
   $('say').value = $('tweak').value = '';
   say('tryMsg', ''); say('resultMsg', '');
   $('holdBox').hidden = true;
-  $('resultPic').removeAttribute('src'); $('bigPic').removeAttribute('src');
+  $('resultPic').removeAttribute('src'); $('bigPic').removeAttribute('src'); $('thumbs').replaceChildren(); thumbsAt = 0;
   drawPhotos();
   show('tryon');
   if (!old.me && !old.clothes && !old.versions.length && !old.say.trim()) return; // nothing to bring back
@@ -395,11 +435,11 @@ $('undo').onclick = () => {
   if (!bin) return;
   const old = bin;
   clearTimeout(old.timer); bin = null; $('undoBar').hidden = true;
-  ({ me, clothes, versions, at, made } = old);
+  ({ me, clothes, extra, versions, at, made } = old);
   $('say').value = old.say;
   drawPhotos();
-  if (versions.length) drawResult();
   show(old.screen);
+  if (versions.length) drawResult();
   setTweak(old.tweak);
 };
 
@@ -412,7 +452,7 @@ $('startOver').onclick = () => {
     return;
   }
   calmStartOver();
-  versions.forEach(v => URL.revokeObjectURL(v.url));
+  drop(extra, ...versions); extra = null; drawPhotos(); $('holdBox').hidden = true; thumbsAt = 0;
   versions = []; at = -1; made = 0;
   say('resultMsg', ''); show('tryon');
 };
