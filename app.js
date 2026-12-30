@@ -29,7 +29,7 @@ const EXTRA_RULES = `- My request is about the CLOTHES PHOTO. Take only the item
 // ---------- State (kept only while the page is open) ----------
 const $ = id => document.getElementById(id);
 let me = null, clothes = null, extra = null; // {b64, mime, url, ratio}; extra is the photo added to a tweak
-let versions = [], at = -1;    // each: {url, thumb, file, label, from}; at is the one showing
+let versions = [], at = -1;    // each: {url, thumb, file, label, from}; at is the one showing, or -1 for the original photo
 let made = 0, busy = false, sure = null;
 
 const store = {
@@ -258,7 +258,8 @@ async function usePhoto(f, kind) {
   try {
     const j = await toJpeg(f, kind === 'me' ? 2048 : 1536, 0.92);
     const p = { b64: await toB64(j.blob), mime: 'image/jpeg', url: URL.createObjectURL(j.blob), ratio: nearestRatio(j.w, j.h) };
-    if (started !== session) return URL.revokeObjectURL(p.url); // cleared while the photo was loading
+    if (kind === 'me') p.thumb = URL.createObjectURL((await toJpeg(j.blob, 200, 0.8)).blob);
+    if (started !== session) return drop(p); // cleared while the photo was loading
     if (kind === 'me') { drop(me); me = p; }
     else if (kind === 'clothes') { drop(clothes); clothes = p; }
     else { drop(extra); extra = p; }
@@ -294,25 +295,32 @@ $('generate').onclick = async () => {
 
 // ---------- Result screen ----------
 function drawResult() {
-  const v = versions[at];
-  $('resultPic').src = v.url;
+  const v = versions[at]; // nothing when the original photo is showing
+  $('resultPic').src = v ? v.url : me.url;
+  $('resultPic').alt = v ? 'You wearing the clothes' : 'Your original photo';
+  $('share').disabled = !v;
   const branched = i => i > 0 && versions[i].from !== i - 1;
-  $('version').textContent = `Version ${at + 1}${branched(at) ? ` (from ${v.from + 1})` : ''}: ${v.label}`;
+  const origin = x => x.from < 0 ? 'You' : x.from + 1;
+  $('version').textContent = v ? `Version ${at + 1}${branched(at) ? ` (from ${origin(v)})` : ''}: ${v.label}` : 'Your original photo';
   $('cost').textContent = `${made} image${made === 1 ? '' : 's'}, about $${(made * PRICE).toFixed(2)}`;
-  $('thumbs').replaceChildren(...versions.map((x, i) => {
+  const button = (i, thumb, name, spoken) => {
     const b = document.createElement('button'), pic = new Image();
-    b.type = 'button'; pic.alt = ''; pic.src = x.thumb;
-    b.append(pic, `${i + 1}${branched(i) ? ` · from ${x.from + 1}` : ''}`);
-    b.setAttribute('aria-label', `Version ${i + 1}${branched(i) ? `, from version ${x.from + 1}` : ''}: ${x.label}`);
+    b.type = 'button'; pic.alt = ''; pic.src = thumb;
+    b.append(pic, name);
+    b.setAttribute('aria-label', spoken);
     if (i === at) b.setAttribute('aria-current', 'true');
     b.onclick = () => { at = i; say('resultMsg', ''); drawResult(); };
     return b;
+  };
+  $('thumbs').replaceChildren(button(-1, me.thumb, 'You', 'Your original photo'), ...versions.map((x, i) => {
+    const tag = branched(i) ? ` · from ${origin(x)}` : '';
+    return button(i, x.thumb, `${i + 1}${tag}`, `Version ${i + 1}${tag}: ${x.label}`);
   }));
   keepInView();
 }
 // Slide the row, never the page, so that the current thumbnail shows.
 function keepInView() {
-  const row = $('thumbs'), b = row.children[at];
+  const row = $('thumbs'), b = row.children[at + 1];
   if (!b) return;
   const left = b.offsetLeft - row.offsetLeft, right = left + b.offsetWidth;
   if (left < thumbsAt) thumbsAt = left - 10;
@@ -325,10 +333,12 @@ $('update').onclick = async () => {
   const want = $('tweak').value.trim();
   if (!want) return say('resultMsg', extra ? 'Type what to take from the photo first, such as "add the top".' : 'Type what you\'d like to change first.');
   $('tweak').blur();
-  const base = at, parts = [text('ME PHOTO:'), image(me), text('CURRENT IMAGE:'),
-    image({ mime: 'image/jpeg', b64: await toB64(versions[base].file) })];
+  const base = at, parts = [text('ME PHOTO:'), image(me)];
+  if (base >= 0) parts.push(text('CURRENT IMAGE:'), image({ mime: 'image/jpeg', b64: await toB64(versions[base].file) }));
   if (extra) parts.push(text('CLOTHES PHOTO:'), image(extra));
-  parts.push(text(`${EDIT_RULES}${extra ? `\n${EXTRA_RULES}` : ''}\n\n${STANDARDS}\n\nMy request: ${want}`));
+  // From the original photo there is nothing to edit yet, so it is a fresh try-on.
+  const rules = base < 0 ? NEW_RULES : `${EDIT_RULES}${extra ? `\n${EXTRA_RULES}` : ''}`;
+  parts.push(text(`${rules}\n\n${STANDARDS}\n\nMy request: ${want}`));
   if (await run(parts, want.replace(/\s+/g, ' '), base, 'resultMsg')) {
     setTweak(''); drop(extra); extra = null; drawPhotos(); $('holdBox').hidden = true;
     drawResult(); window.scrollTo(0, 0);
@@ -393,7 +403,7 @@ stage.onpointerup = e => {
   else lastTap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
 };
 $('enlarge').onclick = () => {
-  big.src = versions[at].url;
+  big.src = $('resultPic').src;
   zoom = 1; panX = panY = 0; lastTap = null; fingers.clear();
   big.style.transform = '';
   $('viewer').showModal();
