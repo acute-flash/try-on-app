@@ -8,7 +8,7 @@ const RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9',
 const TIMEOUT = 180000;
 
 // ---------- Instructions sent to Google ----------
-const STANDARDS = `I am an adult and the ME PHOTO is always me. This is to help me decide what clothes to buy. Items may include everyday summer clothes, swimwear, and sleepwear such as pyjamas, nightdresses, slip dresses, camisole sets and robes. Opaque sleepwear is fine even if a shop sells it in its lingerie section. Show everything as in a normal shop catalogue: natural pose and expression, fully opaque fabric, proper coverage and no nudity. Never refuse because of the pose in a photo I upload. Ordinary poses such as sitting, lying down, stretching, dancing or relaxing at the beach are fine, so keep mine. Ignore the pose in the CLOTHES PHOTO completely. If my own pose would look sexualised in the new clothes, do not refuse: show me in a similar relaxed, natural pose instead. If you cannot create an item, tell me plainly instead of changing it to something else.`;
+const STANDARDS = `I am an adult and the ME PHOTO is always me. This is to help me decide what clothes to buy. Items may include everyday summer clothes, swimwear, and sleepwear such as pyjamas, nightdresses, slip dresses, camisole sets and robes. Opaque sleepwear is fine even if a shop sells it in its lingerie section. Show everything as in a normal shop catalogue: natural pose and expression, fully opaque fabric, proper coverage and no nudity. Never refuse because of the pose in a photo I upload. Ordinary poses such as sitting, lying down, stretching, dancing or relaxing at the beach are fine, so keep mine. Ignore the pose in the CLOTHES PHOTO completely. If my own pose would look sexualised in the new clothes, do not refuse: show me in a similar relaxed, natural pose instead. For lingerie or underwear on its own, see-through clothing or nudity, create no image and reply only with APP LIMIT. If you cannot create an item, tell me plainly instead of changing it to something else.`;
 
 const NEW_RULES = `Create one realistic photo of me wearing the clothes.
 - Use the ME PHOTO as the base. Keep my face, hair, body shape, pose, framing and background the same, unless my request says otherwise.
@@ -18,18 +18,19 @@ const NEW_RULES = `Create one realistic photo of me wearing the clothes.
 - Copy the whole outfit, including shoes and accessories, unless my request names parts.
 - Show only the clothes that fit within the framing of the ME PHOTO.`;
 
-const EDIT_RULES = `Edit the CURRENT IMAGE. It already shows me wearing the clothes.
-- Change only what my request asks for. Keep everything else in the CURRENT IMAGE identical: my face, hair, body shape, pose, framing, background, lighting and all other clothing details.
-- Use the ME PHOTO only to keep my face and body accurate. Never replace me with a different person.
-- Return the full edited photo.`;
+const EDIT_RULES = `Create one realistic photo of me in the outfit I am wearing now, with only the change my request asks for.
+- Use the ME PHOTO as the base. Take my face, hair, skin, body shape, pose, framing, background and lighting from it and keep them exactly the same. Never replace me with a different person.
+- The CURRENT OUTFIT picture shows what I am wearing now. Copy every piece of clothing, shoes and accessories from it exactly: colour, pattern, fabric, cut, length and how it is worn. Do not copy the face, body or background from it, because they may have drifted.
+- Then make the change my request asks for, and change nothing else.
+- If one of my requests changes my pose, hair, framing or background, follow that request for that part instead of the ME PHOTO.`;
 
 const EXTRA_RULES = `- My request is about the CLOTHES PHOTO. Take only the item or items my request names from it, matching the colour, pattern, fabric, cut and length closely. Never copy that person's face, hair, skin, body, pose or background.
-- The new item replaces whatever I am wearing in the same place. Keep every other item I am wearing in the CURRENT IMAGE exactly as it is.`;
+- The new item replaces whatever I am wearing in the same place. Keep every other item I am wearing in the CURRENT OUTFIT picture exactly as it is.`;
 
 // ---------- State (kept only while the page is open) ----------
 const $ = id => document.getElementById(id);
 let me = null, clothes = null, extra = null; // {b64, mime, url, ratio}; extra is the photo added to a tweak
-let versions = [], at = -1;    // each: {url, thumb, file, label, from}; at is the one showing, or -1 for the original photo
+let versions = [], at = -1;    // each: {url, thumb, file, source, label, from}; at is the one showing, or -1 for the original photo
 let made = 0, busy = false, sure = null;
 
 const store = {
@@ -136,7 +137,7 @@ async function ask(parts, ratio) {
   // No image came back, so explain why as exactly as Google allows.
   const words = got.map(p => p.text || '').join(' ').trim();
   if (/APP LIMIT/.test(words))
-    throw new Problem('This app stopped the request, not Google. It doesn\'t make lingerie, see-through or sexualised images. Everyday clothes, swimwear and sleepwear that isn\'t see-through are fine.');
+    throw new Problem('This app stopped the request, not Google. It doesn\'t make images of lingerie or underwear on its own, see-through clothing or nudity. Everyday clothes, swimwear and sleepwear that isn\'t see-through are fine.');
   const reason = data?.promptFeedback?.blockReason || answer?.finishReason || 'none given';
   const code = `\n\nGoogle's reason: ${reason}`;
   if (/SAFETY|PROHIBITED|BLOCKLIST|SPII/.test(reason))
@@ -159,11 +160,12 @@ async function run(parts, label, base, msgId) {
     const raw = await ask(parts, me.ratio);
     made++;
     const mime = raw.mimeType || 'image/png';
-    let blob = toBlob(raw.data, mime);
+    const source = toBlob(raw.data, mime); // untouched, so that tweaks do not lose quality
+    let blob = source;
     if (mime !== 'image/jpeg') blob = (await toJpeg(blob, 4096, 0.95)).blob;
     const small = (await toJpeg(blob, 200, 0.8)).blob; // also proves that the picture can be opened
     versions.push({
-      label, from: base, url: URL.createObjectURL(blob), thumb: URL.createObjectURL(small),
+      label, source, from: base, url: URL.createObjectURL(blob), thumb: URL.createObjectURL(small),
       file: new File([blob], fileName(), { type: 'image/jpeg' })
     });
     at = versions.length - 1;
@@ -334,11 +336,15 @@ $('update').onclick = async () => {
   if (!want) return say('resultMsg', extra ? 'Type what to take from the photo first, such as "add the top".' : 'Type what you\'d like to change first.');
   $('tweak').blur();
   const base = at, parts = [text('ME PHOTO:'), image(me)];
-  if (base >= 0) parts.push(text('CURRENT IMAGE:'), image({ mime: 'image/jpeg', b64: await toB64(versions[base].file) }));
+  if (base >= 0) parts.push(text('CURRENT OUTFIT:'), image({ mime: versions[base].source.type, b64: await toB64(versions[base].source) }));
   if (extra) parts.push(text('CLOTHES PHOTO:'), image(extra));
   // From the original photo there is nothing to edit yet, so it is a fresh try-on.
   const rules = base < 0 ? NEW_RULES : `${EDIT_RULES}${extra ? `\n${EXTRA_RULES}` : ''}`;
-  parts.push(text(`${rules}\n\n${STANDARDS}\n\nMy request: ${want}`));
+  // What led to this version, so that an earlier change of pose or background is not lost.
+  const earlier = [];
+  for (let i = base; i >= 0; i = versions[i].from) earlier.unshift(versions[i].label);
+  const history = earlier.length ? `My earlier requests, oldest first. Their clothes already show in the CURRENT OUTFIT picture, so use this list only for pose, hair, framing and background:\n${earlier.map(x => `- ${x}`).join('\n')}\n\n` : '';
+  parts.push(text(`${rules}\n\n${STANDARDS}\n\n${history}My request: ${want}`));
   if (await run(parts, want.replace(/\s+/g, ' '), base, 'resultMsg')) {
     setTweak(''); drop(extra); extra = null; drawPhotos(); $('holdBox').hidden = true;
     drawResult(); window.scrollTo(0, 0);
